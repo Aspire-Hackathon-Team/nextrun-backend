@@ -1,0 +1,46 @@
+{% extends "admin/base.html" %}
+{% load i18n unfold %}
+
+{% block breadcrumbs %}{% endblock %}
+{% block title %}Dashboard | {{ site_title|default:"NexTurn" }}{% endblock %}
+{% block branding %}{% include "unfold/helpers/site_branding.html" %}{% endblock %}
+
+{% block content %}
+{% component "unfold/components/container.html" %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin-bottom:1.5rem">
+        {% for card in cards %}
+            <a href="{{ card.link }}">
+                {% component "unfold/components/card.html" with title=card.title %}
+                    {% component "unfold/components/title.html" %}{{ card.value }}{% endcomponent %}
+                {% endcomponent %}
+            </a>
+        {% endfor %}
+    </div>
+
+    {% component "unfold/components/card.html" with title="Visits created per day (UTC), last 14 days" %}
+        <div style="display:flex;align-items:flex-end;gap:.5rem;height:180px">
+            {% for day in trend %}
+                <div style="flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:11px" title="{{ day.label }}: {{ day.total }}">
+                    <span>{{ day.total }}</span>
+                    <div class="bg-primary-600" style="height:{{ day.height }}%;max-height:130px;min-height:2px;border-radius:4px 4px 0 0"></div>
+                    <span style="white-space:nowrap">{{ day.label }}</span>
+                </div>
+            {% endfor %}
+        </div>
+    {% endcomponent %}
+
+    <div style="margin-top:1.5rem">
+        {% component "unfold/components/card.html" with title="Recent activity" %}
+            {% for item in activity %}
+                <p style="padding:.5rem 0">
+                    <strong>{{ item.message }}</strong>
+                    {% if item.business %}- {{ item.business.name }}{% endif %}
+                    <span style="opacity:.7">({{ item.actor_name }}, {{ item.created_at|timesince }} ago)</span>
+                </p>
+            {% empty %}
+                <p>No activity yet.</p>
+            {% endfor %}
+        {% endcomponent %}
+    </div>
+{% endcomponent %}
+{% endblock %}

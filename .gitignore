@@ -1,0 +1,26 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Database copies contain personal data
+*.dump
+*.sql
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Files made at run time
+/media/
+/staticfiles/
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+*.log
