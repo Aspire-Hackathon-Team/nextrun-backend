@@ -1,0 +1,13 @@
+/* The browser draws the open menu itself. Without its own colours, a computer with a dark
+   theme shows dark text on a dark menu, readable only under the mouse. */
+select option,
+select optgroup {
+    background-color: #ffffff !important;
+    color: #1f2937 !important;
+}
+
+.dark select option,
+.dark select optgroup {
+    background-color: #1f2937 !important;
+    color: #f3f4f6 !important;
+}

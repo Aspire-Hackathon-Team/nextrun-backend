@@ -1,36 +1,33 @@
 # NexTurn: Free Deployment Guide
 
-Limits were checked on provider pages on 2026-12-19. They can change, so look again before you start.
-You need no domain and no card for Neon, Brevo and Cloudinary. Render and Cloudflare do not clearly state whether a card is asked for at sign-up.
+NexTurn was deployed with these steps on 2026-12-20. Free limits can change, so look again before you start.
+You need no domain. **Render asked for a card** on the Free plan and made a temporary $1 check. Keep the instance type on **Free** and look at the Billing page now and then.
 
-| Part | Provider | Address you get |
+| Part | Provider | Our address |
 |---|---|---|
-| Database | Neon | - |
-| API and admin | Render | `https://<name>.onrender.com` |
-| Website | Cloudflare Workers | `https://<name>.<account>.workers.dev` |
-| Email | Brevo | - |
+| Website | Cloudflare Workers | https://nexturn.qasimtahir.workers.dev |
+| Business console | the same website | https://nexturn.qasimtahir.workers.dev/admin |
+| API | Render | https://nextrun-backend.onrender.com/api/v1/ |
+| Super Admin panel | Render | https://nextrun-backend.onrender.com/admin/ |
+| Database | Neon (Singapore) | - |
 | Photos | Cloudinary | - |
+| Email | Brevo | not set up yet |
+
+## Publish a new version
+
+- **API:** push to `main`. Render builds and starts it. Migrations and categories run by themselves at every start.
+- **Website:** merge into `main` with a pull request. Cloudflare builds and publishes it.
 
 ## Before you start
 
-1. Put the backend folder in its own **private** GitHub repository. `.gitignore` already leaves out `.env`:
-   ```bash
-   cd backend
-   git init -b main
-   git add .
-   git status            # .env must NOT be in this list
-   git commit -m "NexTurn backend"
-   git remote add origin git@github.com:<account>/<repository>.git
-   git push -u origin main
-   ```
-   The website is already in its own repository.
+1. The API and the website are in two separate GitHub repositories. Never commit `.env`.
 2. Create a secret key and keep it safe:
    `uv run python -c "import secrets; print(secrets.token_urlsafe(64))"`
 
 ## 1. Database (Neon)
 
-1. Create a project. Choose a region close to the Render region you will use.
-2. Copy the **direct** connection string (not "pooled"). It looks like `postgresql://user:password@ep-....neon.tech/neondb?sslmode=require`.
+1. Create a project in the same region as Render (ours is in Singapore). Skip the prompt that Neon offers for coding agents: it is not needed.
+2. Open **Connect**, turn **Connection pooling off** and copy the string. It must not contain `-pooler`. It looks like `postgresql://user:password@ep-....neon.tech/neondb?sslmode=require`.
 
 ## 2. Email (Brevo)
 
@@ -44,7 +41,7 @@ Create an account and copy the "API environment variable" value: `cloudinary://K
 
 ## 4. API (Render)
 
-1. New > Web Service > connect the repository.
+1. Sign up with the GitHub account that can open the repository. New > Web Service > connect the repository. For an organization, its owner may have to approve Render first.
 2. Leave the root directory empty (the repository *is* the backend). Language **Docker**, instance type **Free**.
 3. Health check path: `/api/v1/health/`
 4. Environment variables:
@@ -62,6 +59,8 @@ Create an account and copy the "API environment variable" value: `cloudinary://K
 | `CLOUDINARY_URL` | the Cloudinary value |
 | `TRUSTED_PROXY_COUNT` | start with `1`, then check below |
 
+Render chooses the address from the service name and may change it. **Look at the address at the top of the page** and use exactly that in `ALLOWED_HOSTS` (without `https://`) and `CSRF_TRUSTED_ORIGINS` (with `https://`). Renaming the service later does not change the address.
+
 The server prepares the database and the categories each time it starts. It refuses to start if a required value is missing, and the log names it.
 
 **Check the proxy count.** Sign-in protection needs each visitor's real address. Sign in once with a wrong password, then open "Failed sign-ins" in the admin panel. The address shown must be your own public address. If it belongs to a proxy, raise the number by one and try again. Do not set it too high: visitors could then fake their address.
@@ -71,7 +70,9 @@ The server prepares the database and the categories each time it starts. It refu
 Free Render has no shell, so run this on your computer, using the Neon string:
 
 ```bash
-DATABASE_URL="<neon string>" uv run python manage.py createsuperuser
+read -rsp "Neon address: " DATABASE_URL; export DATABASE_URL   # paste it; nothing is shown
+uv run python manage.py createsuperuser
+unset DATABASE_URL    # important: later commands must not touch the live database
 ```
 Then open `https://<name>.onrender.com/admin/`.
 
@@ -115,6 +116,7 @@ In **Workers & Pages**, create an application from the website's Git repository.
 | **Build** variable `VITE_API_URL` | `https://<name>.onrender.com/api/v1` |
 
 `VITE_API_URL` is built into the files, so it must be a *build* variable (Settings > Build), and after changing it you must deploy again. `wrangler.jsonc` makes links such as `/track/...` open directly.
+The middle part of the address is the account's workers.dev subdomain. You can change it in **Workers & Pages > Account details > Subdomain**. The old address then stops, and the new one gives an HTTPS error for some minutes until Cloudflare has made its certificate.
 When you know the final address, put it in `FRONTEND_BASE_URL` and `CORS_ALLOWED_ORIGINS` on Render, without a slash at the end.
 
 Cloudflare gives HTTPS automatically. Each preview address is a different origin and works only if you add it to `CORS_ALLOWED_ORIGINS`.
@@ -126,6 +128,20 @@ Cloudflare gives HTTPS automatically. Each preview address is a different origin
 - Registration email arrives (look in spam too)
 - A photo upload is still there after a manual redeploy
 - The website shows no CORS errors in the browser console
+
+## If something goes wrong
+
+| What you see | Reason and solution |
+|---|---|
+| `Invalid HTTP_HOST header` in the log | `ALLOWED_HOSTS` is not exactly the address of the service |
+| `password authentication failed` | The password in `DATABASE_URL` is wrong. Copy the string again from Neon |
+| `Set the ... environment variable` | That variable is missing on Render |
+| The website opens without data | `VITE_API_URL` was missing during the build, or the website is not in `CORS_ALLOWED_ORIGINS` |
+| The first page is very slow | The free server sleeps when nobody uses it. Open it some minutes before a demonstration |
+| `Not Found: /` | Normal. The API has no home page |
+| `Control server error: Permission denied` | Harmless. It is an optional part of Gunicorn |
+| No photos | `CLOUDINARY_URL` is missing |
+| No emails | `BREVO_API_KEY` is missing. Confirm users in the panel and share invitation links by hand |
 
 ## Backups
 

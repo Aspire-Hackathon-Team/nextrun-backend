@@ -234,6 +234,7 @@ UNFOLD = {
     "SITE_FAVICONS": [
         {"rel": "icon", "type": "image/svg+xml", "href": lambda request: static("logo.svg")}
     ],
+    "STYLES": [lambda request: static("admin.css")],
     "SHOW_HISTORY": True,
     "DASHBOARD_CALLBACK": "apps.reports.admin_dashboard.dashboard_callback",
     "COLORS": {
