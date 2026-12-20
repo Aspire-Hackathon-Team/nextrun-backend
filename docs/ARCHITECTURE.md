@@ -6,7 +6,7 @@ Status: **approved 2026-12-19 and implemented**. Related: `DATABASE_DESIGN.md`, 
 
 ```
 React + Vite site  --HTTPS/JSON-->  Django REST API  -->  PostgreSQL
-(Cloudflare Pages)                  (Render)               (Neon)
+(Cloudflare Workers)                 (Render)               (Neon)
                                      |- /admin  Super Admin panel (Django Unfold)
                                      |- /api/docs  Swagger UI
                                      |- Brevo HTTP API (email)
@@ -64,7 +64,7 @@ Each app uses `models.py`, `serializers.py`, `views.py`, `urls.py`, `admin.py`. 
 
 **Sign-in:** email and password. The API returns a 15-minute access token and a 14-day refresh token. Refresh tokens are single-use and are revoked on sign-out and password change.
 
-*Why not cookies?* On free hosting, the site (`*.pages.dev`) and the API (`*.onrender.com`) are different sites. Safari and others block such third-party cookies, so sign-in would break. The trade-off is that a script injection on the site could read tokens, so the access token is short and the frontend should keep it in memory. If both later share one domain, cookies become the better choice.
+*Why not cookies?* On free hosting, the site (`*.workers.dev`) and the API (`*.onrender.com`) are different sites. Safari and others block such third-party cookies, so sign-in would break. The trade-off is that a script injection on the site could read tokens, so the access token is short and the frontend should keep it in memory. If both later share one domain, cookies become the better choice.
 
 **Roles:** Super Admin is a platform flag on the user. Other roles are per business, through a membership, so one person can own a salon and be a customer elsewhere.
 
@@ -157,7 +157,7 @@ The notification and its delivery records are saved in the same transaction as t
 |---|---|---|---|
 | API | Render | 512 MB RAM, 0.1 CPU, 750 h/month, 5 GB outbound/month | Sleeps after 15 idle minutes; the next visit takes about a minute |
 | Database | Neon | 1 GB, 100 CU-hours (about 400 h active), 5 GB transfer/month; no card; 6 h restore window; no scheduled backups | Sleeps after 5 idle minutes. We need our own backups (`pg_dump`) |
-| Website | Cloudflare Pages | 500 builds/month | Good for React + Vite |
+| Website | Cloudflare Workers | 500 builds/month | Good for React + Vite |
 | Email | Brevo | 300 emails/day, no card; account needs approval | Without your own domain, the sender is replaced by a Brevo address and mail may reach spam |
 | Photos | Cloudinary | 25 credits/month, no card | 1 credit = 1 GB storage or bandwidth |
 

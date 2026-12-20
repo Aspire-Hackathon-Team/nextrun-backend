@@ -7,7 +7,7 @@ You need no domain and no card for Neon, Brevo and Cloudinary. Render and Cloudf
 |---|---|---|
 | Database | Neon | - |
 | API and admin | Render | `https://<name>.onrender.com` |
-| Website | Cloudflare Pages | `https://<name>.pages.dev` |
+| Website | Cloudflare Workers | `https://<name>.<account>.workers.dev` |
 | Email | Brevo | - |
 | Photos | Cloudinary | - |
 
@@ -55,8 +55,8 @@ Create an account and copy the "API environment variable" value: `cloudinary://K
 | `DATABASE_URL` | the Neon string |
 | `ALLOWED_HOSTS` | `<name>.onrender.com` |
 | `CSRF_TRUSTED_ORIGINS` | `https://<name>.onrender.com` |
-| `FRONTEND_BASE_URL` | `https://<site>.pages.dev` |
-| `CORS_ALLOWED_ORIGINS` | `https://<site>.pages.dev` |
+| `FRONTEND_BASE_URL` | `https://<name>.<account>.workers.dev` |
+| `CORS_ALLOWED_ORIGINS` | `https://<name>.<account>.workers.dev` |
 | `BREVO_API_KEY` | the Brevo key |
 | `DEFAULT_FROM_EMAIL` | `NexTurn <your-confirmed-address>` |
 | `CLOUDINARY_URL` | the Cloudinary value |
@@ -102,21 +102,22 @@ Photos are not inside a dump. Set `LOAD_SAMPLE_DATA=true` and `CLOUDINARY_URL` o
 DATABASE_URL="<neon string>" CLOUDINARY_URL="<cloudinary value>" uv run python manage.py load_sample_data --remove
 ```
 
-## 6. Website (Cloudflare Pages)
+## 6. Website (Cloudflare Workers)
 
-Create a **Pages** project and connect the website's repository.
+In **Workers & Pages**, create an application from the website's Git repository.
 
 | Field | Value |
 |---|---|
-| Production branch | `main` (after `backend-integration` is merged) |
+| Project name | `nexturn` (the same as `name` in `wrangler.jsonc`) |
+| Production branch | `main` |
 | Build command | `npm run build` |
-| Output folder | `dist` |
-| Variable `VITE_API_URL` | `https://<name>.onrender.com/api/v1` |
+| Deploy command | `npx wrangler deploy` |
+| **Build** variable `VITE_API_URL` | `https://<name>.onrender.com/api/v1` |
 
-`VITE_API_URL` is built into the files, so after changing it you must deploy again. `public/_redirects` makes links such as `/track/...` open directly.
+`VITE_API_URL` is built into the files, so it must be a *build* variable (Settings > Build), and after changing it you must deploy again. `wrangler.jsonc` makes links such as `/track/...` open directly.
 When you know the final address, put it in `FRONTEND_BASE_URL` and `CORS_ALLOWED_ORIGINS` on Render, without a slash at the end.
 
-Cloudflare gives HTTPS automatically. Each preview address (`https://<hash>.<site>.pages.dev`) is a different origin and works only if you add it to `CORS_ALLOWED_ORIGINS`.
+Cloudflare gives HTTPS automatically. Each preview address is a different origin and works only if you add it to `CORS_ALLOWED_ORIGINS`.
 
 ## 7. Check after deployment
 
