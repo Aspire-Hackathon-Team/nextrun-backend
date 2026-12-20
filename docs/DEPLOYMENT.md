@@ -75,6 +75,33 @@ DATABASE_URL="<neon string>" uv run python manage.py createsuperuser
 ```
 Then open `https://<name>.onrender.com/admin/`.
 
+## Sample data (optional, for a demonstration)
+
+**Recommended: let Render load it.** Add two environment variables and deploy:
+
+| Name | Value |
+|---|---|
+| `LOAD_SAMPLE_DATA` | `true` |
+| `SAMPLE_DATA_PASSWORD` | a strong password for all sample accounts |
+
+The data loads in the background while the API already works. The log says "... is ready." for each business. At every later start it adds only what is missing and fills the live queues of the day if the businesses are open. Set `CLOUDINARY_URL` too: without it the businesses have no photos. If you add it later, the photos are uploaded at the next start.
+
+Do not run `load_sample_data` from your computer against Neon: it makes about 50,000 small queries, which is very slow over the internet.
+
+**Or copy your local database** into a new, empty Neon database, before Render starts for the first time. This copies everything, including your own accounts:
+
+```bash
+pg_dump "<local DATABASE_URL>" --format=custom --no-owner --no-acl --file=nexturn-local.dump
+pg_restore --no-owner --no-acl --dbname="<neon string>" nexturn-local.dump
+```
+Photos are not inside a dump. Set `LOAD_SAMPLE_DATA=true` and `CLOUDINARY_URL` once to upload those of the sample businesses. Never commit a dump: it contains personal data and password hashes.
+
+**Before real customers arrive**, remove `LOAD_SAMPLE_DATA` on Render, then run on your computer:
+
+```bash
+DATABASE_URL="<neon string>" CLOUDINARY_URL="<cloudinary value>" uv run python manage.py load_sample_data --remove
+```
+
 ## 6. Website (Cloudflare Pages)
 
 Create a **Pages** project and connect the website's repository.

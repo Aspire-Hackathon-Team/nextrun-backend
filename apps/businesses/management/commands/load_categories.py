@@ -4,19 +4,36 @@ from django.db import transaction
 from apps.businesses.models import Category
 from apps.services.models import ServiceType
 
-# Names shown in the product video.
+# The first two are shown in the product video. The others follow the industries in the proposal.
 CATEGORIES = {
     ("clinics", "Doctors & Clinics"): [
         "Aesthetics",
         "Cosmetic",
         "Diagnostics",
+        "Eye Care",
         "Medical Skin",
         "Pediatrics",
         "Preventive",
         "Primary Care",
         "Restorative",
     ],
-    ("salons", "Salons & Beauty"): ["Color", "Hair", "Package", "Shave"],
+    ("salons", "Salons & Beauty"): ["Color", "Hair", "Make-up", "Nails", "Package", "Shave"],
+    ("hospitals", "Hospitals & Labs"): [
+        "Blood Tests",
+        "Health Packages",
+        "Imaging",
+        "Maternity",
+        "Specialist OPD",
+    ],
+    ("wellness", "Spa & Wellness"): ["Body Care", "Massage", "Physiotherapy", "Yoga"],
+    ("repairs", "Repair & Service Centers"): [
+        "Car Service",
+        "Diagnosis",
+        "Laptop Repair",
+        "Phone Repair",
+        "Tyres & Battery",
+    ],
+    ("pets", "Pet Care"): ["Grooming", "Pet Health", "Pet Vaccination"],
 }
 
 

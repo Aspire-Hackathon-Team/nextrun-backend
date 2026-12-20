@@ -1,17 +1,22 @@
+import os
 import random
 import secrets
 from datetime import UTC, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 
+from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management import call_command
+from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.appointments.models import Appointment, BusinessCustomer
-from apps.appointments.services import add_walk_in, book, new_reference
+from apps.appointments.services import REFERENCE_ALPHABET, add_walk_in, book
 from apps.appointments.slots import closed_reason, day_slots
+from apps.audit.models import ActivityLog
 from apps.businesses.models import (
     Break,
     Business,
@@ -33,68 +38,141 @@ Status = Appointment.Status
 Source = Appointment.Source
 PHOTOS = Path(data.__file__).parent / "sample_photos"
 LUNCH = (time(14, 0), time(14, 30))
-AHEAD_DAYS = 10
+AHEAD_DAYS = 8
+LOCK = 7391
 
 
 def minutes(value):
     return timedelta(minutes=value)
 
 
+def sample_businesses():
+    prefixes = [item["fields"]["token_prefix"] for item in data.BUSINESSES]
+    return Business.objects.filter(token_prefix__in=prefixes, email__endswith=".example")
+
+
 class Command(BaseCommand):
     help = (
-        "Add invented businesses, staff, customers and visits for a demonstration. "
-        "Run it again on another day to fill that day's live queue. Not for a real database."
+        "Add invented businesses, staff, customers and visits for a demonstration. It adds only "
+        "what is missing, and fills today's live queues when the businesses are open, so it can "
+        "run every day. Do not use it on a database with real customers."
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--password", help="For all sample logins. Default: a random one.")
-        parser.add_argument("--days", type=int, default=35, help="Days of past visits.")
-
-    @transaction.atomic
-    def handle(self, *args, password=None, days=35, **options):
-        self.random = random.Random(2026)  # noqa: S311 - sample data, not security
-        self.phone = 4000000
-        self.now = timezone.now()
-        slugs = Business.objects.filter(
-            token_prefix__in=[item["fields"]["token_prefix"] for item in data.BUSINESSES],
-            email__endswith=".example",
+        parser.add_argument(
+            "--password",
+            default=os.environ.get("SAMPLE_DATA_PASSWORD"),
+            help="For new sample logins. Default: SAMPLE_DATA_PASSWORD, or a random one.",
         )
-        if slugs.exists():
-            for business in slugs:
-                self.fill_today(business)
-            self.stdout.write("The sample businesses exist. Today's queues are filled.")
-            return
-        if not Category.objects.exists():
-            raise CommandError("Run load_categories first.")
+        parser.add_argument("--days", type=int, default=35, help="Days of past visits.")
+        parser.add_argument(
+            "--remove", action="store_true", help="Delete the sample data instead of adding it."
+        )
 
-        password = password or secrets.token_urlsafe(9)
-        self.accounts = [self.add_user(*item, password) for item in data.CUSTOMERS]
+    def handle(self, *args, password, days, remove, **options):
+        if remove:
+            self.remove()
+            return
+        self.random = random.Random()  # noqa: S311 - sample data, not security
+        self.now = timezone.now()
+        new_password = password or secrets.token_urlsafe(9)
+        call_command("load_categories", stdout=self.stdout)
+        with transaction.atomic():
+            self.wait_for_turn()
+            self.accounts = [self.get_user(*item, new_password) for item in data.CUSTOMERS]
+        added = []
         for item in data.BUSINESSES:
+            # One transaction each: if the server stops halfway, the next run continues.
+            with transaction.atomic():
+                self.wait_for_turn()
+                name = item["fields"]["name"]
+                if self.load_business(item, new_password, days):
+                    added.append(name)
+                self.stdout.write(f"{name} is ready.")
+        self.add_saved()
+        if added:
+            self.print_logins(added, None if password else new_password)
+
+    @staticmethod
+    def wait_for_turn():
+        """Two copies of the app may start together. The second waits, then finds it all done."""
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [LOCK])
+
+    def load_business(self, item, password, days):
+        """Add one business, or what it is missing. True when it is new."""
+        business = sample_businesses().filter(token_prefix=item["fields"]["token_prefix"]).first()
+        is_new = business is None
+        if is_new:
             business = self.add_business(item, password)
             self.add_history(business, days)
             with connection.cursor() as cursor:
-                cursor.execute("ANALYZE")  # thousands of new rows: keep the next queries fast
-            self.add_upcoming(business)
-            self.fill_today(business)
-        for business in Business.objects.filter(email__endswith=".example")[:2]:
-            SavedBusiness.objects.create(user=self.accounts[0], business=business)
+                # Thousands of new rows: keep the next queries fast.
+                cursor.execute("ANALYZE")
+            people = business.professionals.all()
+        else:
+            people = self.add_staff(business, item, password)
+        self.add_upcoming(business, people)
+        self.fill_today(business)
+        self.add_photo(business, item)
+        return is_new
 
-        self.stdout.write(f"Password of every sample login: {password}")
+    @staticmethod
+    def add_photo(business, item):
+        online = bool(settings.CLOUDINARY_URL)
+        if not online and not settings.DEBUG:
+            return  # This server cannot show photos until Cloudinary is set up.
+        # After a move from a local database, the photo is not on Cloudinary yet.
+        if business.photo and (not online or business.photo.name.startswith("nexturn/")):
+            return
+        image = (PHOTOS / f"{item['photo']}.jpg").read_bytes()
+        business.photo = None
+        set_photo(business, SimpleUploadedFile("photo.jpg", image, "image/jpeg"))
+
+    def add_saved(self):
+        customer = self.accounts[0]
+        if not customer.saved_businesses.exists():
+            for business in sample_businesses()[:3]:
+                SavedBusiness.objects.create(user=customer, business=business)
+
+    def print_logins(self, added, password):
+        shown = password or "the one you chose"
+        self.stdout.write(f"\nPassword of the new sample logins: {shown}")
         self.stdout.write(f"Customer: {data.CUSTOMERS[0][1]}")
         for item in data.BUSINESSES:
-            staff = self.staff_email(item, 1)
-            self.stdout.write(
-                f"{item['fields']['name']}: {item['owner'][1]}, {item['reception'][1]}, {staff}"
-            )
+            if item["fields"]["name"] in added:
+                emails = [item["owner"][1], item["reception"][1], self.staff_email(item, 1)]
+                self.stdout.write(f"{item['fields']['name']}: {', '.join(emails)}")
+
+    @transaction.atomic
+    def remove(self):
+        """Delete the sample businesses with everything in them, and the sample people."""
+        self.wait_for_turn()
+        businesses = list(sample_businesses())
+        Review.objects.filter(business__in=businesses).delete()
+        ActivityLog.objects.filter(business__in=businesses).delete()
+        Appointment.objects.filter(business__in=businesses).delete()
+        QueueDay.objects.filter(business__in=businesses).delete()
+        for business in businesses:
+            if business.photo:
+                photo = business.photo
+                transaction.on_commit(partial(photo.storage.delete, photo.name))
+            business.delete()
+        emails = [email for _, email in data.CUSTOMERS]
+        for item in data.BUSINESSES:
+            emails += [item["owner"][1], item["reception"][1], self.staff_email(item, 1)]
+        # Someone may have joined a real business with a sample login. That account stays.
+        User.objects.filter(email__in=emails, memberships=None).delete()
+        self.stdout.write(f"Removed {len(businesses)} sample businesses and their people.")
 
     # --- People and businesses -------------------------------------------------------------
 
     def next_phone(self):
-        self.phone += self.random.randint(11, 997)
-        return f"+92 399 {self.phone}"
+        return f"+92 399 {self.random.randint(4_000_000, 9_999_999)}"
 
-    def add_user(self, name, email, password):
-        return User.objects.create_user(
+    def get_user(self, name, email, password):
+        user = User.objects.filter(email=email).first()
+        return user or User.objects.create_user(
             email,
             password,
             full_name=name,
@@ -110,7 +188,7 @@ class Command(BaseCommand):
         return f"{name}@{item['owner'][1].split('@')[1]}"
 
     def add_business(self, item, password):
-        owner = self.add_user(*item["owner"], password)
+        owner = self.get_user(*item["owner"], password)
         fields = {
             **item["fields"],
             "category": Category.objects.get(slug=item["fields"]["category"]),
@@ -125,8 +203,6 @@ class Command(BaseCommand):
             setattr(business.settings, name, value)
         business.settings.save()
 
-        image = (PHOTOS / f"{item['photo']}.jpg").read_bytes()
-        set_photo(business, SimpleUploadedFile("photo.jpg", image, "image/jpeg"))
         opens, closes = (time.fromisoformat(value) for value in item["hours"])
         days = [day for day in range(7) if day not in item["closed"]]
         OpeningHours.objects.bulk_create(
@@ -137,8 +213,8 @@ class Command(BaseCommand):
             business=business, starts_at=LUNCH[0], ends_at=LUNCH[1], label="Lunch & prayer"
         )
 
-        offered = [
-            Service.objects.create(
+        Service.objects.bulk_create(
+            Service(
                 business=business,
                 name=name,
                 service_type=ServiceType.objects.get(category=business.category, name=kind),
@@ -147,21 +223,8 @@ class Command(BaseCommand):
                 description=text,
             )
             for name, kind, duration, price, text in item["services"]
-        ]
-        for index, (name, title, shift, indexes) in enumerate(item["staff"]):
-            person = Professional.objects.create(business=business, display_name=name, title=title)
-            person.services.set([offered[number] for number in indexes])
-            starts, ends = (time.fromisoformat(value) for value in shift)
-            Shift.objects.bulk_create(
-                Shift(professional=person, weekday=day, starts_at=starts, ends_at=ends)
-                for day in days
-            )
-            if name == owner.full_name:
-                person.user = owner
-            elif index == 1:
-                person.user = self.add_user(name, self.staff_email(item, index), password)
-                Membership.objects.create(business=business, user=person.user, role=Role.STAFF)
-            person.save()
+        )
+        person = self.add_staff(business, item, password)[-1]
         Closure.objects.create(
             business=business,
             professional=person,
@@ -169,11 +232,11 @@ class Command(BaseCommand):
             ends_on=business.today() + timedelta(days=14),
             reason="Family wedding",
         )
-        desk = self.add_user(*item["reception"], password)
+        desk = self.get_user(*item["reception"], password)
         Membership.objects.create(business=business, user=desk, role=Role.RECEPTION)
 
         names = set()
-        while len(names) < 45:
+        while len(names) < 90:
             first, last = self.random.choice(data.FIRST_NAMES), self.random.choice(data.LAST_NAMES)
             names.add(f"{first} {last}")
         BusinessCustomer.objects.bulk_create(
@@ -197,6 +260,32 @@ class Command(BaseCommand):
         )
         return business
 
+    def add_staff(self, business, item, password):
+        """Add the staff who are missing. Returns them."""
+        offered = {service.name: service for service in business.services.all()}
+        existing = set(business.professionals.values_list("display_name", flat=True))
+        added = []
+        for index, (name, title, shift, indexes) in enumerate(item["staff"]):
+            if name in existing:
+                continue
+            person = Professional(business=business, display_name=name, title=title)
+            if name == item["owner"][0]:
+                person.user = User.objects.get(email=item["owner"][1])
+            elif index == 1:
+                person.user = self.get_user(name, self.staff_email(item, index), password)
+                Membership.objects.create(business=business, user=person.user, role=Role.STAFF)
+            person.save()
+            names = [item["services"][number][0] for number in indexes]
+            person.services.set([offered[name] for name in names if name in offered])
+            starts, ends = (time.fromisoformat(value) for value in shift)
+            Shift.objects.bulk_create(
+                Shift(professional=person, weekday=day, starts_at=starts, ends_at=ends)
+                for day in range(7)
+                if day not in item["closed"]
+            )
+            added.append(person)
+        return added
+
     # --- Visits that are over --------------------------------------------------------------
 
     def add_history(self, business, days):
@@ -219,6 +308,8 @@ class Command(BaseCommand):
         for person in business.professionals.prefetch_related("services"):
             shift = person.shifts.filter(weekday=date.weekday()).first()
             offered = list(person.services.all())
+            if not shift or not offered:  # added by hand and not finished
+                continue
             start, end = at(shift.starts_at), min(at(shift.ends_at), until or at(time.max))
             free_from = start
             taken = list(
@@ -270,6 +361,10 @@ class Command(BaseCommand):
             day.opened_at, day.closed_at = at(hours.opens_at), at(hours.closes_at)
         day.save()
 
+    def reference(self, prefix):
+        # One of a billion. The database refuses a repeated one.
+        return f"{prefix}-{''.join(self.random.choices(REFERENCE_ALPHABET, k=6))}"
+
     def finished_visit(self, day, person, service, start, free_from, guests, members):
         pick = self.random
         source = pick.choices([Source.ONLINE, Source.RECEPTION, Source.WALK_IN], [50, 18, 32])[0]
@@ -282,7 +377,7 @@ class Command(BaseCommand):
             ]
         length = minutes(service.duration_minutes)
         visit = Appointment(
-            reference=new_reference("WLK" if source == Source.WALK_IN else "NXT"),
+            reference=self.reference("WLK" if source == Source.WALK_IN else "NXT"),
             tracking_secret=secrets.token_urlsafe(32),
             business=day.business,
             queue_day=day,
@@ -333,18 +428,20 @@ class Command(BaseCommand):
     def book_slots(self, business, person, date, count, after=None):
         """Book some free times through the normal booking rules."""
         made = []
-        for _ in range(count):
-            service = self.random.choice(list(person.services.all()))
+        offered = list(person.services.all())
+        for _ in range(count if offered else 0):
+            service = self.random.choice(offered)
             slots = day_slots(business, person, date, service.duration_minutes).slots
             free = [
                 slot
                 for slot in slots
                 if slot.available and (after is None or slot.starts_at >= after)
             ]
-            if not free:
-                break
             # Someone has at most one booking with a business on one day.
-            customer = self.random.choice(self.not_yet_booked(business, date))
+            people = self.not_yet_booked(business, date)
+            if not free or not people:
+                break
+            customer = self.random.choice(people)
             made.append(
                 book(
                     business,
@@ -380,11 +477,11 @@ class Command(BaseCommand):
                 visit.finished_at = visit.ends_at + minutes(5)
             visit.save()
 
-    def add_upcoming(self, business):
+    def add_upcoming(self, business, people):
         for ahead in range(1, AHEAD_DAYS + 1):
             date = business.today() + timedelta(days=ahead)
-            for person in business.professionals.all():
-                self.book_slots(business, person, date, max(1, 5 - ahead // 2))
+            for person in people:
+                self.book_slots(business, person, date, max(1, 4 - ahead // 2))
 
     def fill_today(self, business):
         today = business.today()
@@ -405,14 +502,19 @@ class Command(BaseCommand):
 
         for person in business.professionals.all():
             shift = person.shifts.filter(weekday=today.weekday()).first()
-            if not shift.starts_at <= local < shift.ends_at:
+            offered = list(person.services.all())
+            if not shift or not offered or not shift.starts_at <= local < shift.ends_at:
                 continue
             for _ in range(self.random.randint(2, 4)):
-                free = self.not_yet_booked(business, today)
-                guest = self.random.choice([person for person in free if not person.user_id])
+                free = [
+                    guest for guest in self.not_yet_booked(business, today) if not guest.user_id
+                ]
+                if not free:
+                    break
+                guest = self.random.choice(free)
                 visit = add_walk_in(
                     business,
-                    self.random.choice(list(person.services.all())),
+                    self.random.choice(offered),
                     person,
                     full_name=guest.full_name,
                     phone=guest.phone,
@@ -422,6 +524,11 @@ class Command(BaseCommand):
                 Appointment.objects.filter(pk=visit.pk).update(
                     checked_in_at=arrived, queue_at=arrived, created_at=arrived
                 )
+            waiting = person.appointments.filter(
+                business=business, queue_day__date=today, status=Status.CHECKED_IN
+            )
+            if not waiting.exists():
+                continue
             current = queue.call_next(business, person, person.user or desk)
             queue.start_service(current, person.user or desk)
             begun = self.now - minutes(self.random.randint(2, 9))

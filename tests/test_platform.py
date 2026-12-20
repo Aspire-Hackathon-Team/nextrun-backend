@@ -119,7 +119,7 @@ def test_starter_data_can_be_loaded_twice():
     call_command("load_categories")
     assert Category.objects.count() == count > 0
     rows = client_for().get("/api/v1/categories/").data
-    assert [row["slug"] for row in rows] == ["clinics", "salons"]
+    assert [row["slug"] for row in rows][:2] == ["clinics", "salons"]
 
 
 def run_production(**extra):

@@ -47,7 +47,15 @@ With your own PostgreSQL, set `DATABASE_URL` in `.env`. The database user must b
 ```bash
 uv run python manage.py load_sample_data
 ```
-Adds four invented businesses with staff, customers, five weeks of visits, ratings and a live queue for today, and prints the sign-ins. Run it again on another day, during opening hours, to fill that day's queue. Do not use it on a database with real customers.
+Adds 14 invented businesses in 6 categories with 51 staff, customers, five weeks of visits, ratings and a live queue for today, and prints the sign-ins. All names, phone numbers and emails are made up.
+
+- Run it again at any time: it adds only what is missing. During opening hours it also fills that day's queues.
+- `--password` (or `SAMPLE_DATA_PASSWORD`) sets the password of new sample accounts. `--days` sets how many past days to fill.
+- `--remove` deletes the sample businesses, including every booking made with them, and the sample accounts.
+- The data is in `apps/common/sample_data.py`. Add a business there and run the command again.
+- Online, see "Sample data" in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+Do not use it on a database with real customers.
 
 ## Built with
 
