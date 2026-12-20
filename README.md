@@ -42,6 +42,13 @@ With your own PostgreSQL, set `DATABASE_URL` in `.env`. The database user must b
 3. In the Super Admin panel, open **Businesses** and approve it.
 4. Sign in to the console at http://localhost:3000/admin and add services, staff with working hours, and opening hours. Without these three, customers see no free times.
 
+## Sample data for a demonstration
+
+```bash
+uv run python manage.py load_sample_data
+```
+Adds four invented businesses with staff, customers, five weeks of visits, ratings and a live queue for today, and prints the sign-ins. Run it again on another day, during opening hours, to fill that day's queue. Do not use it on a database with real customers.
+
 ## Built with
 
 Python 3.13, Django 5.2, Django REST Framework, PostgreSQL, JWT sign-in, Django Unfold, Gunicorn and Docker. No Redis, Celery or WebSockets: the website asks for changes every 10 seconds.

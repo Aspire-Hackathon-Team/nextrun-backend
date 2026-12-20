@@ -165,6 +165,7 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Appointment booking and live queue management.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "SWAGGER_UI_FAVICON_HREF": "/static/logo.svg",
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     "ENUM_NAME_OVERRIDES": {
@@ -229,9 +230,9 @@ UNFOLD = {
     "SITE_HEADER": "NexTurn",
     "SITE_SUBHEADER": "Platform administration",
     "SITE_URL": FRONTEND_BASE_URL,
-    "SITE_SYMBOL": "event_upcoming",
+    "SITE_ICON": lambda request: static("logo.svg"),
     "SITE_FAVICONS": [
-        {"rel": "icon", "type": "image/svg+xml", "href": lambda request: static("favicon.svg")}
+        {"rel": "icon", "type": "image/svg+xml", "href": lambda request: static("logo.svg")}
     ],
     "SHOW_HISTORY": True,
     "DASHBOARD_CALLBACK": "apps.reports.admin_dashboard.dashboard_callback",
